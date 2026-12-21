@@ -1,0 +1,28 @@
+name: Mise à jour prix marché eBay
+
+on:
+  schedule:
+    # Tourne tous les lundis à 8h00 UTC (9h00 heure d'hiver / 10h00 été)
+    - cron: '0 8 * * 1'
+  workflow_dispatch: # Te permet de le lancer manuellement en 1 clic pour tester
+
+jobs:
+  update-prices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Configurer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Installer les dépendances
+        run: pip install requests beautifulsoup4 supabase
+
+      - name: Lancer la mise à jour eBay
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: python update_ebay_prices.py
