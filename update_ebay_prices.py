@@ -38,55 +38,68 @@ def extract_price(price_text: str):
             return val
     return None
 
-def get_ebay_median_price(query: str):
+def get_ebay_median_price(query: str, max_retries: int = 2):
     """Récupère les ventes réussies eBay France via ScraperAPI et retourne la médiane."""
     encoded = urllib.parse.quote_plus(query)
     ebay_url = f"https://www.ebay.fr/sch/i.html?_nkw={encoded}&LH_Sold=1&LH_Complete=1&_sop=13"
 
-    try:
-        if SCRAPERAPI_KEY:
-            params = {
-                "api_key": SCRAPERAPI_KEY,
-                "url": ebay_url,
-                "country_code": "fr",
-            }
-            resp = requests.get("https://api.scraperapi.com/", params=params, timeout=60)
-        else:
-            resp = requests.get(ebay_url, headers=HEADERS, timeout=15)
+    for attempt in range(1, max_retries + 1):
+        try:
+            if SCRAPERAPI_KEY:
+                params = {
+                    "api_key": SCRAPERAPI_KEY,
+                    "url": ebay_url,
+                    "country_code": "fr",
+                }
+                resp = requests.get("https://api.scraperapi.com/", params=params, timeout=60)
+            else:
+                resp = requests.get(ebay_url, headers=HEADERS, timeout=15)
 
-        if resp.status_code != 200:
-            print(f"  [HTTP {resp.status_code}] pour '{query}'")
-            return None
+            if resp.status_code == 200:
+                soup = BeautifulSoup(resp.text, "html.parser")
+                items = soup.select(".s-item")
+                print(f"  [DEBUG] Titre page : {soup.title.string.strip() if soup.title and soup.title.string else 'Aucun'}")
+                print(f"  [DEBUG] Nombre d'éléments .s-item trouvés : {len(items)}")
 
-        soup = BeautifulSoup(resp.text, "html.parser")
-        items = soup.select(".s-item")
-        prices = []
+                prices = []
 
-        for item in items:
-            title_el = item.select_one(".s-item__title")
-            price_el = item.select_one(".s-item__price")
-            if not title_el or not price_el:
-                continue
+                for item in items:
+                    title_el = item.select_one(".s-item__title")
+                    price_el = item.select_one(".s-item__price")
+                    if not title_el or not price_el:
+                        continue
 
-            title = title_el.get_text(strip=True).lower()
-            if "shop on ebay" in title or "vide" in title or "uniquement" in title or "protection" in title:
-                continue
+                    raw_title = title_el.get_text(strip=True)
+                    raw_price = price_el.get_text(strip=True)
+                    title = raw_title.lower()
 
-            price = extract_price(price_el.get_text(strip=True))
-            if price:
-                prices.append(price)
+                    if "shop on ebay" in title or "vide" in title or "uniquement" in title or "protection" in title:
+                        continue
 
-            if len(prices) >= 10:  # On prend les 10 dernières ventes réussies
-                break
+                    price = extract_price(raw_price)
+                    if price:
+                        prices.append(price)
+                    else:
+                        print(f"  [DEBUG] Prix ignoré : '{raw_price}' ({raw_title[:40]})")
 
-        if not prices:
-            return None
+                    if len(prices) >= 10:
+                        break
 
-        return round(statistics.median(prices), 2)
+                if not prices:
+                    return None
 
-    except Exception as e:
-        print(f"  [Erreur] pour '{query}' : {e}")
-        return None
+                return round(statistics.median(prices), 2)
+
+            print(f"  [HTTP {resp.status_code}] pour '{query}' (tentative {attempt}/{max_retries})")
+            if attempt < max_retries:
+                time.sleep(3)
+
+        except Exception as e:
+            print(f"  [Erreur] pour '{query}' (tentative {attempt}/{max_retries}) : {e}")
+            if attempt < max_retries:
+                time.sleep(3)
+
+    return None
 
 def main():
     print("Chargement de l'inventaire depuis Supabase...")
