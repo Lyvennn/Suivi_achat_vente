@@ -2,8 +2,8 @@ name: Mise à jour prix marché eBay
 
 on:
   schedule:
-    # Tous les lundis à 6h00 UTC
-    - cron: '0 6 * * 1'
+    # Le 1er de chaque mois à 6h00 UTC
+    - cron: '0 6 1 * *'
   workflow_dispatch: # Permet le lancement manuel
 
 jobs:
