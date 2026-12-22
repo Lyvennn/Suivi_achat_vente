@@ -39,9 +39,10 @@ def extract_price(price_text: str):
     return None
 
 def get_ebay_median_price(query: str, max_retries: int = 2):
-    """Récupère les ventes réussies eBay France via ScraperAPI et retourne la médiane."""
+    """Récupère les annonces en vente sur eBay France via ScraperAPI et retourne la médiane."""
     encoded = urllib.parse.quote_plus(query)
-    ebay_url = f"https://www.ebay.fr/sch/i.html?_nkw={encoded}&LH_Sold=1&LH_Complete=1&_sop=13"
+    # Sans LH_Sold/LH_Complete pour éviter la page de connexion eBay ; tri par prix croissant
+    ebay_url = f"https://www.ebay.fr/sch/i.html?_nkw={encoded}&_sop=15"
 
     for attempt in range(1, max_retries + 1):
         try:
@@ -87,6 +88,7 @@ def get_ebay_median_price(query: str, max_retries: int = 2):
                 if not prices:
                     return None
 
+                print(f"  [DEBUG] Prix retenus ({len(prices)}) : {prices}")
                 return round(statistics.median(prices), 2)
 
             print(f"  [HTTP {resp.status_code}] pour '{query}' (tentative {attempt}/{max_retries}) -> {resp.text[:200]}")
