@@ -49,7 +49,6 @@ def get_ebay_median_price(query: str, max_retries: int = 2):
                 params = {
                     "api_key": SCRAPERAPI_KEY,
                     "url": ebay_url,
-                    "country_code": "fr",
                 }
                 resp = requests.get("https://api.scraperapi.com/", params=params, timeout=60)
             else:
@@ -90,7 +89,7 @@ def get_ebay_median_price(query: str, max_retries: int = 2):
 
                 return round(statistics.median(prices), 2)
 
-            print(f"  [HTTP {resp.status_code}] pour '{query}' (tentative {attempt}/{max_retries})")
+            print(f"  [HTTP {resp.status_code}] pour '{query}' (tentative {attempt}/{max_retries}) -> {resp.text[:200]}")
             if attempt < max_retries:
                 time.sleep(3)
 
