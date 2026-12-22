@@ -127,10 +127,16 @@ def main():
         print("⚠️ Attention : SCRAPERAPI_KEY non détectée, tentative en direct (risque de HTTP 403).")
 
     updated_count = 0
+    skipped_sold = 0
     price_cache = {}  # Évite de payer 2 requêtes si un même produit apparaît 2 fois
 
     for row in rows:
         item_id = row.get("id")
+        statut = str(row.get("statut") or "").strip().lower()
+        if statut == "vendu":
+            skipped_sold += 1
+            continue
+
         type_article = (row.get("type") or "").strip()
         nom = (row.get("nom") or row.get("produit") or "").strip()
         query = f"{type_article} {nom}".strip()
@@ -154,7 +160,7 @@ def main():
         else:
             print("  -> Aucun prix exploitable trouvé (ignoré)")
 
-    print(f"\nTerminé ! {updated_count}/{len(rows)} articles mis à jour.")
+    print(f"\nTerminé ! {updated_count} articles mis à jour ({skipped_sold} articles vendus ignorés).")
 
 if __name__ == "__main__":
     main()
