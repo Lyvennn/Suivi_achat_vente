@@ -121,7 +121,6 @@ def main():
     print("Chargement de l'inventaire depuis Supabase...")
     response = supabase.table("inventaire").select("*").execute()
     rows = response.data or []
-    rows = rows[:1]  # <-- Retire cette ligne une fois le test validé pour traiter les 80 articles
     print(f"{len(rows)} lignes trouvées dans la table 'inventaire'.")
 
     if not SCRAPERAPI_KEY:
