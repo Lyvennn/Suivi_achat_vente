@@ -27,7 +27,6 @@ def extract_price(price_text: str):
     if not price_text or "à" in price_text.lower():
         return None
     cleaned = price_text.replace("\xa0", "").replace(" ", "").replace("EUR", "").replace("€", "").strip()
-    # Gère le format français avec virgule
     if "," in cleaned and "." in cleaned:
         cleaned = cleaned.replace(".", "").replace(",", ".")
     elif "," in cleaned:
@@ -70,7 +69,6 @@ def get_ebay_median_price(query: str):
                 continue
 
             title = title_el.get_text(strip=True).lower()
-            # Ignore l'élément factice d'eBay et les produits vides/abîmés
             if "shop on ebay" in title or "vide" in title or "uniquement" in title or "protection" in title:
                 continue
 
@@ -94,30 +92,32 @@ def main():
     print("Chargement de l'inventaire depuis Supabase...")
     response = supabase.table("inventaire").select("*").execute()
     rows = response.data or []
-    rows = rows[:1]
+    rows = rows[:1]  # <-- Retire cette ligne une fois le test validé pour traiter les 80 articles
     print(f"{len(rows)} lignes trouvées dans la table 'inventaire'.")
 
     if not SCRAPERAPI_KEY:
         print("⚠️ Attention : SCRAPERAPI_KEY non détectée, tentative en direct (risque de HTTP 403).")
 
     updated_count = 0
-    price_cache = {}  # Évite de payer 2 requêtes si un même nom d'article apparaît 2 fois
+    price_cache = {}  # Évite de payer 2 requêtes si un même produit apparaît 2 fois
 
     for row in rows:
         item_id = row.get("id")
-        nom = row.get("nom") or row.get("produit") or ""
-        if not nom or item_id is None:
+        type_article = (row.get("type") or "").strip()
+        nom = (row.get("nom") or row.get("produit") or "").strip()
+        query = f"{type_article} {nom}".strip()
+        if not query or item_id is None:
             continue
 
-        print(f"\nRecherche eBay : {nom}")
+        print(f"\nRecherche eBay : {query}")
 
-        if nom in price_cache:
-            median_price = price_cache[nom]
+        if query in price_cache:
+            median_price = price_cache[query]
             print(f"  -> (En cache) Prix réutilisé : {median_price} €")
         else:
-            median_price = get_ebay_median_price(nom)
-            price_cache[nom] = median_price
-            time.sleep(2)  # Petite pause entre chaque requête
+            median_price = get_ebay_median_price(query)
+            price_cache[query] = median_price
+            time.sleep(2)
 
         if median_price is not None:
             supabase.table("inventaire").update({"prixMarche": median_price}).eq("id", item_id).execute()
