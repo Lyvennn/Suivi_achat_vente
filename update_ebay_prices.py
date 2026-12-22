@@ -1,101 +1,132 @@
 import os
 import re
-import statistics
 import time
+import statistics
 import urllib.parse
 import requests
 from bs4 import BeautifulSoup
 from supabase import create_client, Client
 
-SUPABASE_URL = os.environ["SUPABASE_URL"]
-SUPABASE_KEY = os.environ["SUPABASE_KEY"]
+# Configuration depuis les secrets GitHub
+SUPABASE_URL = os.environ.get("SUPABASE_URL")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
+SCRAPERAPI_KEY = os.environ.get("SCRAPERAPI_KEY")
+
+if not SUPABASE_URL or not SUPABASE_KEY:
+    raise ValueError("Les variables d'environnement SUPABASE_URL et SUPABASE_KEY sont requises.")
+
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "fr-FR,fr;q=0.9",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
-
-def extract_price(text: str):
-    """Extrait un prix numérique en euros depuis une chaîne eBay (ex: '115,00 EUR')."""
-    if not text or "à" in text:  # Ignore les fourchettes '10,00 à 20,00 EUR'
+def extract_price(price_text: str):
+    """Nettoie le texte d'un prix eBay (ex: '149,90 EUR') et retourne un float."""
+    if not price_text or "à" in price_text.lower():
         return None
-    cleaned = text.replace("\xa0", "").replace(" ", "").replace("EUR", "").replace("€", "")
-    cleaned = cleaned.replace(",", ".")
-    match = re.search(r"\d+(\.\d{1,2})?", cleaned)
-    return float(match.group(0)) if match else None
-
+    cleaned = price_text.replace("\xa0", "").replace(" ", "").replace("EUR", "").replace("€", "").strip()
+    # Gère le format français avec virgule
+    if "," in cleaned and "." in cleaned:
+        cleaned = cleaned.replace(".", "").replace(",", ".")
+    elif "," in cleaned:
+        cleaned = cleaned.replace(",", ".")
+    match = re.search(r"\d+(\.\d+)?", cleaned)
+    if match:
+        val = float(match.group(0))
+        if 5.0 <= val <= 5000.0:  # Filtre anti-aberration
+            return val
+    return None
 
 def get_ebay_median_price(query: str):
-    """Récupère les ventes réussies eBay France et retourne la médiane."""
+    """Récupère les ventes réussies eBay France via ScraperAPI et retourne la médiane."""
     encoded = urllib.parse.quote_plus(query)
-    url = f"https://www.ebay.fr/sch/i.html?_nkw={encoded}&LH_Sold=1&LH_Complete=1&_sop=13"
+    ebay_url = f"https://www.ebay.fr/sch/i.html?_nkw={encoded}&LH_Sold=1&LH_Complete=1&_sop=13"
 
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=15)
+        if SCRAPERAPI_KEY:
+            params = {
+                "api_key": SCRAPERAPI_KEY,
+                "url": ebay_url,
+                "country_code": "fr",
+            }
+            resp = requests.get("https://api.scraperapi.com/", params=params, timeout=60)
+        else:
+            resp = requests.get(ebay_url, headers=HEADERS, timeout=15)
+
         if resp.status_code != 200:
             print(f"  [HTTP {resp.status_code}] pour '{query}'")
             return None
 
         soup = BeautifulSoup(resp.text, "html.parser")
+        items = soup.select(".s-item")
         prices = []
 
-        for item in soup.select(".s-item"):
+        for item in items:
             title_el = item.select_one(".s-item__title")
             price_el = item.select_one(".s-item__price")
             if not title_el or not price_el:
                 continue
 
             title = title_el.get_text(strip=True).lower()
-            # Filtre anti-bruit (boîtes vides, cartes à l'unité, code online, lot)
-            if any(bad in title for bad in ["vide", "empty", "code", "carte seule", "sleeve", "protection"]):
+            # Ignore l'élément factice d'eBay et les produits vides/abîmés
+            if "shop on ebay" in title or "vide" in title or "uniquement" in title or "protection" in title:
                 continue
 
-            val = extract_price(price_el.get_text(strip=True))
-            if val and val >= 5:  # Ignore les prix aberrants < 5 €
-                prices.append(val)
+            price = extract_price(price_el.get_text(strip=True))
+            if price:
+                prices.append(price)
+
+            if len(prices) >= 10:  # On prend les 10 dernières ventes réussies
+                break
 
         if not prices:
             return None
 
-        # On prend les 15 dernières ventes réussies max pour rester sur le prix actuel
-        recent = prices[:15]
-        return round(statistics.median(recent), 2)
+        return round(statistics.median(prices), 2)
 
     except Exception as e:
-        print(f"  [Erreur] pour '{query}': {e}")
+        print(f"  [Erreur] pour '{query}' : {e}")
         return None
 
-
 def main():
-    # On ne récupère que les articles qui ne sont pas vendus
-    res = supabase.table("inventaire").select("id, nom, statut, prixAchat").execute()
-    items = [it for it in (res.data or []) if "vendu" not in (it.get("statut") or "").lower()]
+    print("Chargement de l'inventaire depuis Supabase...")
+    response = supabase.table("inventaire").select("*").execute()
+    rows = response.data or []
+    rows = rows[:1]
+    print(f"{len(rows)} lignes trouvées dans la table 'inventaire'.")
 
-    print(f"{len(items)} articles en stock à vérifier...")
+    if not SCRAPERAPI_KEY:
+        print("⚠️ Attention : SCRAPERAPI_KEY non détectée, tentative en direct (risque de HTTP 403).")
 
-    for it in items:
-        nom = (it.get("nom") or "").strip()
-        if not nom:
+    updated_count = 0
+    price_cache = {}  # Évite de payer 2 requêtes si un même nom d'article apparaît 2 fois
+
+    for row in rows:
+        item_id = row.get("id")
+        nom = row.get("nom") or row.get("produit") or ""
+        if not nom or item_id is None:
             continue
 
-        print(f"Recherche eBay : {nom}")
-        median = get_ebay_median_price(nom)
+        print(f"\nRecherche eBay : {nom}")
 
-        if median is not None:
-            supabase.table("inventaire").update({"prixMarche": median}).eq("id", it["id"]).execute()
-            print(f"  -> Mis à jour : {median} €")
+        if nom in price_cache:
+            median_price = price_cache[nom]
+            print(f"  -> (En cache) Prix réutilisé : {median_price} €")
         else:
-            print("  -> Aucun prix exploitable trouvé (ignoré).")
+            median_price = get_ebay_median_price(nom)
+            price_cache[nom] = median_price
+            time.sleep(2)  # Petite pause entre chaque requête
 
-        # Pause pour éviter d'être bloqué par eBay
-        time.sleep(3)
+        if median_price is not None:
+            supabase.table("inventaire").update({"prixMarche": median_price}).eq("id", item_id).execute()
+            print(f"  -> Mis à jour dans Supabase : {median_price} €")
+            updated_count += 1
+        else:
+            print("  -> Aucun prix exploitable trouvé (ignoré)")
 
+    print(f"\nTerminé ! {updated_count}/{len(rows)} articles mis à jour.")
 
 if __name__ == "__main__":
     main()
