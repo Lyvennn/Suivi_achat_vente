@@ -58,14 +58,17 @@ def get_ebay_median_price(query: str, max_retries: int = 2):
             if resp.status_code == 200:
                 soup = BeautifulSoup(resp.text, "html.parser")
                 items = soup.select(".s-item")
+                if not items:
+                    items = soup.select(".s-card, li.s-card")
+
                 print(f"  [DEBUG] Titre page : {soup.title.string.strip() if soup.title and soup.title.string else 'Aucun'}")
-                print(f"  [DEBUG] Nombre d'éléments .s-item trouvés : {len(items)}")
+                print(f"  [DEBUG] Nombre d'éléments trouvés : {len(items)}")
 
                 prices = []
 
                 for item in items:
-                    title_el = item.select_one(".s-item__title")
-                    price_el = item.select_one(".s-item__price")
+                    title_el = item.select_one(".s-item__title, .s-card__title")
+                    price_el = item.select_one(".s-item__price, .s-card__price")
                     if not title_el or not price_el:
                         continue
 
@@ -84,6 +87,18 @@ def get_ebay_median_price(query: str, max_retries: int = 2):
 
                     if len(prices) >= 10:
                         break
+
+                # Plan B infaillible si les sélecteurs HTML ont changé
+                if not prices:
+                    text = soup.get_text(" ", strip=True)
+                    euro_matches = re.findall(r"\b(\d{1,4}(?:[.,]\d{2})?)\s*(?:EUR|€)", text)
+                    print(f"  [DEBUG] Plan B - prix € bruts trouvés : {euro_matches[:15]}")
+                    for raw_m in euro_matches:
+                        val = extract_price(raw_m)
+                        if val:
+                            prices.append(val)
+                        if len(prices) >= 10:
+                            break
 
                 if not prices:
                     return None
